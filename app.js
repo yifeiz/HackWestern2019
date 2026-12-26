@@ -153,11 +153,10 @@ function getAffector(id){
 //// Connect to MongoDB and load in default information
 const uri = "mongodb+srv://LondonBridge:isFallingDown@cluster0-yen05.mongodb.net/test?retryWrites=true&w=majority";
 var setup = true;
-MongoClient.connect(uri, { useUnifiedTopology: true },function(err, client) {
-    if (err) {
-        console.log('Error occurred while connecting to MongoDB Atlas...\n', err);
-    }
-
+MongoClient.connect(uri).catch((err) => {
+    console.log('Error occurred while connecting to MongoDB Atlas...\n', err);
+    process.exit(1);
+}).then((client) => {
     console.log('Connected...');
     const collection = client.db("LondonBridge").collection("StreetLamps");
     console.log('database connected!');
@@ -196,13 +195,13 @@ MongoClient.connect(uri, { useUnifiedTopology: true },function(err, client) {
         }
         console.log('Inserting into db');
 
-        collection.insertMany(data, (err, result) => {
-            if(err) {
-                console.log(err);
-                process.exit(0);
-            }
+        try {
+            const result = await collection.insertMany(data);
             console.log(result);
-            });
+        } catch (err) {
+            console.log(err);
+            process.exit(0);
+        }
         }
         });
     }
@@ -220,22 +219,20 @@ MongoClient.connect(uri, { useUnifiedTopology: true },function(err, client) {
     coordinates.y = parseFloat(rawLatLong.GPSLatitude[0] + rawLatLong.GPSLatitude[1] / 60 + rawLatLong.GPSLatitude[2]/3600);
     console.log (coordinates);
     utilities.getGID(coordinates)
-    .then((GID) => {
-        collection.findOne({"ID": GID}, function(err, result) {
-            if (err) throw err;
-    
-            var multiplier = 1;
-            multiplier *= (result.NEARHOSPITAL ? 1.1: 1);
-            multiplier *= (result.NEAREMERGENCY ? 1.1: 1);
-            multiplier *= (result.NEARSCHOOL ? 1.1: 1.4);
+    .then(async (GID) => {
+        const lamp = await collection.findOne({"ID": GID});
 
-            collection.updateOne({"ID": GID}, { $set: {"BASEMULTIPLIER": multiplier, "COUNT": result.COUNT + 1, "MULTIPIER": multiplier * (result.COUNT + 1)}}, function(err, result) {
-                console.log("Updated ID " + GID);
-                client.close();
-                emailer.mailOptions.text = `Request for Streetlight maintenance: There are ${result.COUNT+1} for service on streetlight (GID ${GID}).`;
-                emailer.sendMail(emailer.mailOptions);
-            });
-        });
+        var multiplier = 1;
+        multiplier *= (lamp.NEARHOSPITAL ? 1.1: 1);
+        multiplier *= (lamp.NEAREMERGENCY ? 1.1: 1);
+        multiplier *= (lamp.NEARSCHOOL ? 1.1: 1.4);
+
+        const count = lamp.COUNT + 1;
+        await collection.updateOne({"ID": GID}, { $set: {"BASEMULTIPLIER": multiplier, "COUNT": count, "MULTIPIER": multiplier * count}});
+        console.log("Updated ID " + GID);
+        await client.close();
+        emailer.mailOptions.text = `Request for Streetlight maintenance: There are ${count} for service on streetlight (GID ${GID}).`;
+        await emailer.sendMail(emailer.mailOptions);
     });
 });
       
